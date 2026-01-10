@@ -167,7 +167,7 @@ fn calculate_bias(text: &str) -> (i8, String) {
         .filter(|&&kw| text_lower.contains(kw))
         .count() as i8;
     
-    bias_score = (right_count - left_count).clamp(-10, 10);
+    let bias_score = (right_count - left_count).clamp(-10, 10);
     
     let label = match bias_score {
         -10..=-7 => "Far Left",
