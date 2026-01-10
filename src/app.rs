@@ -62,7 +62,7 @@ pub async fn fetch_and_extract(url: &str) -> Result<String, String> {
 }
 
 // ==========================================
-// UTILITIES: OpenAI API Analysis
+// UTILITIES: Analysis Logic
 // ==========================================
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -161,7 +161,6 @@ TEXT TO ANALYZE:
     if let Some(choice) = openai_resp.choices.first() {
         let json_text = &choice.message.content;
         
-        // Clean any markdown code blocks
         let clean_json = json_text
             .trim()
             .trim_start_matches("```json")
@@ -176,6 +175,91 @@ TEXT TO ANALYZE:
     }
 
     Err("No valid response from OpenAI".to_string())
+}
+
+// FALLBACK: Robust Local Analysis
+pub fn analyze_text_locally(text: &str) -> AnalysisResult {
+    let text_lower = text.to_lowercase();
+    
+    // 1. Factuality Scoring
+    let mut fact_score = 5u8;
+    let mut fact_reasons = Vec::new();
+    
+    let citation_markers = text.matches(|c: char| c == '[' || c == ']').count() / 2;
+    if citation_markers > 0 {
+        fact_score = fact_score.saturating_add(2);
+        fact_reasons.push("Citations detected");
+    }
+    
+    let digit_count = text.chars().filter(|c| c.is_ascii_digit()).count();
+    if digit_count > 15 {
+        fact_score = fact_score.saturating_add(1);
+        fact_reasons.push("Contains specific data/stats");
+    }
+    
+    if text.contains('"') {
+        fact_score = fact_score.saturating_add(1);
+        fact_reasons.push("Includes direct quotes");
+    }
+    
+    let emotional_words = ["incredible", "outrageous", "disastrous", "perfect", "evil", "lying", "scam", "radical"];
+    let emotional_count = emotional_words.iter().filter(|&&w| text_lower.contains(w)).count();
+    if emotional_count > 0 {
+        fact_score = fact_score.saturating_sub(2);
+        fact_reasons.push("High emotional language");
+    }
+
+    let hedging = ["maybe", "reportedly", "sources say", "supposedly", "allegedly"];
+    let hedging_count = hedging.iter().filter(|&&w| text_lower.contains(w)).count();
+    if hedging_count > 1 {
+        fact_score = fact_score.saturating_sub(1);
+        fact_reasons.push("Contains hedging language");
+    }
+
+    // 2. Bias Scoring (-10 to 10)
+    let left_terms = ["progressive", "liberal", "equity", "regulation", "social justice", "undocumented", "climate crisis", "gun control"];
+    let right_terms = ["conservative", "traditional", "free market", "deregulation", "second amendment", "border security", "patriot", "unborn"];
+    
+    let left_hits = left_terms.iter().filter(|&&w| text_lower.contains(w)).count() as i8;
+    let right_hits = right_terms.iter().filter(|&&w| text_lower.contains(w)).count() as i8;
+    
+    let bias_score = (right_hits - left_hits).clamp(-10, 10);
+    let bias_label = match bias_score {
+        -10..=-7 => "Far Left",
+        -6..=-4 => "Left",
+        -3..=-1 => "Center-Left",
+        0 => "Neutral",
+        1..=3 => "Center-Right",
+        4..=6 => "Right",
+        7..=10 => "Far Right",
+        _ => "Neutral",
+    };
+
+    // 3. Simplified Text (Heuristic)
+    let sentences: Vec<&str> = text.split(|c| c == '.' || c == '!' || c == '?')
+        .map(|s| s.trim())
+        .filter(|s| s.len() > 10)
+        .collect();
+    
+    let simplified = if sentences.is_empty() {
+        text.to_string()
+    } else {
+        format!("SUMMARY:\n{}", sentences.iter().take(3).map(|s| format!("• {}", s)).collect::<Vec<_>>().join("\n"))
+    };
+
+    let fact_notes = if fact_reasons.is_empty() {
+        "Baseline analysis. No strong indicators of high or low factuality found.".to_string()
+    } else {
+        format!("Indicators: {}", fact_reasons.join(", "))
+    };
+
+    AnalysisResult {
+        simplified_text: simplified,
+        factuality_score: fact_score.min(10),
+        bias_score,
+        bias_label: bias_label.to_string(),
+        fact_notes,
+    }
 }
 
 
@@ -445,14 +529,11 @@ pub fn app() -> Html {
                 match analyze_with_openai(api_key, &text).await {
                     Ok(result) => simplified_result.set(Some(result)),
                     Err(e) => {
-                        let error_res = AnalysisResult {
-                            simplified_text: format!("Error: {}", e),
-                            factuality_score: 0,
-                            bias_score: 0,
-                            bias_label: "Error".to_string(),
-                            fact_notes: "An error occurred during analysis.".to_string(),
-                        };
-                        simplified_result.set(Some(error_res));
+                        // FALLBACK to local analysis if API fails (e.g. quota exceeded)
+                        let mut local_res = analyze_text_locally(&text);
+                        local_res.simplified_text = format!("(API ERROR: Using Local Analysis Fallback)\n\n{}", local_res.simplified_text);
+                        local_res.fact_notes = format!("{} (Note: Analysis was performed locally due to API error: {})", local_res.fact_notes, e);
+                        simplified_result.set(Some(local_res));
                     }
                 }
                 is_loading.set(false);
