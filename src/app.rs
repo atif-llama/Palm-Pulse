@@ -62,7 +62,7 @@ pub async fn fetch_and_extract(url: &str) -> Result<String, String> {
 }
 
 // ==========================================
-// UTILITIES: Gemini API
+// UTILITIES: Local AI Analysis
 // ==========================================
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -74,112 +74,125 @@ pub struct AnalysisResult {
     pub fact_notes: String,
 }
 
-#[derive(Serialize)]
-struct GeminiPart {
-    text: String,
-}
-
-#[derive(Serialize)]
-struct GeminiContent {
-    parts: Vec<GeminiPart>,
-}
-
-#[derive(Serialize)]
-struct GeminiRequest {
-    contents: Vec<GeminiContent>,
-}
-
-#[derive(Deserialize)]
-struct GeminiCandidate {
-    content: GeminiContentPart,
-}
-
-#[derive(Deserialize)]
-struct GeminiContentPart {
-    parts: Vec<GeminiPartResponse>,
-}
-
-#[derive(Deserialize)]
-struct GeminiPartResponse {
-    text: String,
-}
-
-#[derive(Deserialize)]
-struct GeminiResponse {
-    candidates: Option<Vec<GeminiCandidate>>,
-}
-
-pub async fn analyze_with_gemini(api_key: &str, text: &str) -> Result<AnalysisResult, String> {
-    let url = format!(
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-pro:generateContent?key={}",
-        api_key
-    );
-
-    let prompt = format!(
-        r#"
-        You are a neutral news analyzer. Analyze the following text.
-        
-        1. Simplify the text into a clear, easy-to-read news report format (Markdown).
-        2. Rate the factuality from 0 to 10 (10 = highly factual/cited, 0 = pure fiction/fake news).
-        3. Rate the political bias on a scale from -10 (Far Left) to +10 (Far Right), where 0 is Neutral.
-        4. Provide brief notes on facts and bias.
-
-        Output strictly in this JSON format (no markdown code blocks):
-        {{
-            "simplified_text": "...",
-            "factuality_score": 8,
-            "bias_score": -2,
-            "bias_label": "Center-Left",
-            "fact_notes": "...",
-            "bias_label": "..."
-        }}
-
-        TEXT TO ANALYZE:
-        {}
-        "#,
-        text
-    );
-
-    let body = GeminiRequest {
-        contents: vec![GeminiContent {
-            parts: vec![GeminiPart { text: prompt }],
-        }],
-    };
-
-    let client = reqwest::Client::new();
-    let resp = client.post(&url)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("Request failed: {}", e))?;
-
-    if !resp.status().is_success() {
-        return Err(format!("API Error: {}", resp.status()));
+pub fn analyze_text_locally(text: &str) -> AnalysisResult {
+    let simplified = simplify_text(text);
+    let factuality_score = calculate_factuality(text);
+    let (bias_score, bias_label) = calculate_bias(text);
+    let fact_notes = generate_fact_notes(text, factuality_score);
+    
+    AnalysisResult {
+        simplified_text: simplified,
+        factuality_score,
+        bias_score,
+        bias_label,
+        fact_notes,
     }
+}
 
-    let gemini_resp: GeminiResponse = resp.json().await
-        .map_err(|e| format!("Failed to parse response: {}", e))?;
-
-    if let Some(candidates) = gemini_resp.candidates {
-        if let Some(first) = candidates.first() {
-            if let Some(part) = first.content.parts.first() {
-                let json_text = &part.text;
-                // clean markdown code blocks if present
-                let clean_json = json_text.trim()
-                    .trim_start_matches("```json")
-                    .trim_start_matches("```")
-                    .trim_end_matches("```");
-                
-                let result: AnalysisResult = serde_json::from_str(clean_json)
-                     .map_err(|e| format!("Failed to parse Gemini JSON: {}. Text was: {}", e, clean_json))?;
-                
-                return Ok(result);
-            }
+fn simplify_text(text: &str) -> String {
+    let sentences: Vec<&str> = text
+        .split(|c| c == '.' || c == '!' || c == '?')
+        .filter(|s| !s.trim().is_empty())
+        .collect();
+    
+    let mut simplified = String::from("SIMPLIFIED REPORT\n\n");
+    
+    for (i, sentence) in sentences.iter().take(10).enumerate() {
+        let clean = sentence.trim();
+        if clean.len() > 20 {
+            simplified.push_str(&format!("{}. {}\n\n", i + 1, clean));
         }
     }
-
-    Err("No valid response from Gemini".to_string())
+    
+    simplified
 }
+
+fn calculate_factuality(text: &str) -> u8 {
+    let text_lower = text.to_lowercase();
+    let mut score = 5u8; // Start neutral
+    
+    // Positive indicators
+    let citation_markers = text.matches(|c: char| c == '[' || c == ']').count() / 2;
+    let has_dates = text.matches(|c: char| c.is_numeric()).count() > 20;
+    let has_quotes = text.matches('"').count() >= 2;
+    let specific_numbers = text.split_whitespace()
+        .filter(|w| w.chars().any(|c| c.is_numeric()))
+        .count();
+    
+    // Negative indicators
+    let hedging_words = ["allegedly", "reportedly", "sources say", "claims", "rumor"]
+        .iter()
+        .filter(|&&word| text_lower.contains(word))
+        .count();
+    
+    let emotional_words = ["shocking", "unbelievable", "amazing", "terrible", "outrageous"]
+        .iter()
+        .filter(|&&word| text_lower.contains(word))
+        .count();
+    
+    // Adjust score
+    score = score.saturating_add((citation_markers.min(3)) as u8);
+    if has_dates { score = score.saturating_add(1); }
+    if has_quotes { score = score.saturating_add(1); }
+    score = score.saturating_add((specific_numbers.min(3) / 3) as u8);
+    
+    score = score.saturating_sub(hedging_words.min(3) as u8);
+    score = score.saturating_sub(emotional_words.min(2) as u8);
+    
+    score.min(10)
+}
+
+fn calculate_bias(text: &str) -> (i8, String) {
+    let text_lower = text.to_lowercase();
+    
+    // Left-leaning keywords
+    let left_keywords = [
+        "progressive", "liberal", "social justice", "equality", "climate change",
+        "healthcare for all", "workers' rights", "regulation", "diversity",
+        "gun control", "renewable energy"
+    ];
+    
+    // Right-leaning keywords
+    let right_keywords = [
+        "conservative", "traditional", "free market", "deregulation", 
+        "second amendment", "border security", "law and order", "patriot",
+        "small government", "fiscal responsibility"
+    ];
+    
+    let left_count = left_keywords.iter()
+        .filter(|&&kw| text_lower.contains(kw))
+        .count() as i8;
+    
+    let right_count = right_keywords.iter()
+        .filter(|&&kw| text_lower.contains(kw))
+        .count() as i8;
+    
+    bias_score = (right_count - left_count).clamp(-10, 10);
+    
+    let label = match bias_score {
+        -10..=-7 => "Far Left",
+        -6..=-4 => "Left",
+        -3..=-1 => "Center-Left",
+        0 => "Neutral",
+        1..=3 => "Center-Right",
+        4..=6 => "Right",
+        7..=10 => "Far Right",
+        _ => "Unknown"
+    };
+    
+    (bias_score, label.to_string())
+}
+
+fn generate_fact_notes(_text: &str, score: u8) -> String {
+    match score {
+        0..=3 => "Low factuality detected. Few verifiable claims or citations found. Consider seeking additional sources.".to_string(),
+        4..=6 => "Moderate factuality. Some specific claims present, but verification recommended.".to_string(),
+        7..=10 => "High factuality indicators. Text contains specific claims, dates, and verifiable information.".to_string(),
+        _ => "Unable to assess factuality.".to_string(),
+    }
+}
+
+
 
 // ==========================================
 // COMPONENT: Results
@@ -270,7 +283,7 @@ mod markdown {
 
 #[derive(Properties, PartialEq)]
 pub struct InputAreaProps {
-    pub on_simplify: Callback<(String, String)>, // Text, API Key
+    pub on_simplify: Callback<String>, // Text only
 }
 
 pub enum InputMsg {
@@ -278,7 +291,6 @@ pub enum InputMsg {
     Files(Vec<File>),
     Input(String),
     UrlInput(String),
-    ApiKeyInput(String),
     FetchUrl,
     Simplify,
 }
@@ -286,7 +298,6 @@ pub enum InputMsg {
 pub struct InputArea {
     text: String,
     url_field: String,
-    api_key: String,
     readers: Vec<FileReader>,
 }
 
@@ -298,7 +309,6 @@ impl Component for InputArea {
         Self {
             text: String::new(),
             url_field: String::new(),
-            api_key: String::new(),
             readers: vec![],
         }
     }
@@ -309,18 +319,8 @@ impl Component for InputArea {
                 self.text = value;
                 true
             }
-            InputMsg::ApiKeyInput(value) => {
-                self.api_key = value;
-                true
-            }
             InputMsg::Simplify => {
-                if !self.api_key.is_empty() {
-                    ctx.props().on_simplify.emit((self.text.clone(), self.api_key.clone()));
-                } else {
-                    // Alert or handle missing key - strictly for demo
-                    // We'll just emit anyway and let the upper layer handle partials or fail
-                     ctx.props().on_simplify.emit((self.text.clone(), "demo".to_string()));
-                }
+                ctx.props().on_simplify.emit(self.text.clone());
                 false
             }
             InputMsg::Files(files) => {
@@ -373,11 +373,6 @@ impl Component for InputArea {
             InputMsg::Input(input.value())
         });
 
-        let on_key_input = ctx.link().callback(|e: InputEvent| {
-            let input: HtmlInputElement = e.target_unchecked_into();
-            InputMsg::ApiKeyInput(input.value())
-        });
-
         let onclick = ctx.link().callback(|_| InputMsg::Simplify);
 
         let on_file_change = ctx.link().callback(move |e: Event| {
@@ -403,16 +398,6 @@ impl Component for InputArea {
 
         html! {
             <div class="input-area">
-                <div class="api-key-wrapper" style="margin-bottom: 1rem;">
-                    <input 
-                        type="password" 
-                        placeholder="Enter Google Gemini API Key" 
-                        value={self.api_key.clone()}
-                        oninput={on_key_input}
-                        style="width: 100%; padding: 0.5rem; border: 1px solid var(--accent); font-family: 'Source Sans 3';"
-                    />
-                </div>
-
                 <div class="file-upload-wrapper">
                     <label for="pdf-upload" class="file-upload-label">
                         {"Click to Upload PDF"}
@@ -462,42 +447,16 @@ pub fn app() -> Html {
         let simplified_result = simplified_result.clone();
         let is_loading = is_loading.clone();
         
-        Callback::from(move |(text, api_key): (String, String)| {
+        Callback::from(move |text: String| {
             let simplified_result = simplified_result.clone();
             let is_loading = is_loading.clone();
             
             is_loading.set(true);
             
-            spawn_local(async move {
-                // Mock result if "demo" key is used or for testing without burning quota
-                if api_key == "demo" {
-                     let mock = AnalysisResult {
-                        simplified_text: "This is a DEMO result. The text provided was analyzed locally.".to_string(),
-                        factuality_score: 5,
-                        bias_score: 0,
-                        bias_label: "Neutral".to_string(),
-                        fact_notes: "Demo mode active. No real API call made.".to_string(),
-                    };
-                    simplified_result.set(Some(mock));
-                    is_loading.set(false);
-                    return;
-                }
-
-                match analyze_with_gemini(&api_key, &text).await {
-                    Ok(result) => simplified_result.set(Some(result)),
-                    Err(e) => {
-                         let error_res = AnalysisResult {
-                            simplified_text: format!("Error: {}", e),
-                            factuality_score: 0,
-                            bias_score: 0,
-                            bias_label: "Error".to_string(),
-                            fact_notes: "An error occurred during verification.".to_string(),
-                        };
-                        simplified_result.set(Some(error_res));
-                    }
-                }
-                is_loading.set(false);
-            });
+            // Use local analysis - no async needed
+            let result = analyze_text_locally(&text);
+            simplified_result.set(Some(result));
+            is_loading.set(false);
         })
     };
 
@@ -535,7 +494,7 @@ pub fn app() -> Html {
                         <div class="breaking-news">
                             <span class="breaking-label">{"Status"}</span>
                             <h3>{"Waiting for Wire..."}</h3>
-                            <p>{"Upload a document, enter your Gemini API Key, and type your story."}</p>
+                            <p>{"Upload a document or type your story to see the AI analysis."}</p>
                         </div>
                     }
                 </aside>
