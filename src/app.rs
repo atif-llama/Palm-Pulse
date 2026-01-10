@@ -33,29 +33,74 @@ pub fn extract_text_from_bytes(data: &[u8]) -> Result<String, String> {
 }
 
 pub async fn fetch_and_extract(url: &str) -> Result<String, String> {
-    let resp = reqwest::get(url)
-        .await
-        .map_err(|e| format!("Network error (CORS might be blocking this): {}", e))?;
+    // Use AllOrigins proxy to bypass CORS restrictions in the browser
+    let proxy_url = format!("https://api.allorigins.win/get?url={}", urlencoding::encode(url));
     
-    let body = resp.text()
+    let resp = reqwest::get(&proxy_url)
         .await
-        .map_err(|e| format!("Failed to read body: {}", e))?;
+        .map_err(|e| format!("Network error: {}. This might be due to CORS or the proxy being down.", e))?;
+    
+    // AllOrigins returns JSON with common "contents" field
+    let json: serde_json::Value = resp.json()
+        .await
+        .map_err(|e| format!("Failed to parse proxy response: {}", e))?;
 
-    let document = ScraperHtml::parse_document(&body);
-    let p_selector = Selector::parse("p").unwrap();
+    let body = json["contents"].as_str()
+        .ok_or_else(|| "Failed to extract content from proxy response".to_string())?;
+
+    let document = ScraperHtml::parse_document(body);
+    
+    // Selectors for main content and boilerplate to exclude
+    let main_selector = Selector::parse("article, main, .content, .post-content, .article-body").unwrap();
+    let boilerplate_selector = Selector::parse("nav, footer, header, script, style, .sidebar, .menu, .ads, .comment").unwrap();
     
     let mut text = String::new();
-    for element in document.select(&p_selector) {
-        text.push_str(&element.text().collect::<Vec<_>>().join(" "));
-        text.push_str("\n\n");
+    
+    // Try to find main content areas first
+    let main_elements: Vec<_> = document.select(&main_selector).collect();
+    
+    if !main_elements.is_empty() {
+        for element in main_elements {
+            for text_node in element.text() {
+                let cleaned = text_node.trim();
+                if cleaned.len() > 20 {
+                    text.push_str(cleaned);
+                    text.push_str("\n\n");
+                }
+            }
+        }
+    } else {
+        // Fallback to all <p> tags if no main container found
+        let p_selector = Selector::parse("p").unwrap();
+        for element in document.select(&p_selector) {
+            let p_text = element.text().collect::<Vec<_>>().join(" ");
+            let cleaned = p_text.trim();
+            if cleaned.len() > 30 {
+                text.push_str(cleaned);
+                text.push_str("\n\n");
+            }
+        }
     }
 
     if text.trim().is_empty() {
         text = document.root_element().text().collect::<Vec<_>>().join(" ");
     }
 
+    // Final cleanup: remove lines that appear to be boilerplate
+    let lines: Vec<&str> = text.lines()
+        .filter(|l| {
+            let l_lower = l.to_lowercase();
+            !l_lower.contains("copyright") && 
+            !l_lower.contains("all rights reserved") &&
+            !l_lower.contains("privacy policy") &&
+            l.split_whitespace().count() > 5
+        })
+        .collect();
+    
+    text = lines.join("\n\n");
+
     if text.trim().is_empty() {
-         return Err("No text content found on page.".to_string());
+         return Err("No meaningful text content found on page.".to_string());
     }
 
     Ok(text)
@@ -202,18 +247,28 @@ pub fn analyze_text_locally(text: &str) -> AnalysisResult {
         fact_reasons.push("Includes direct quotes");
     }
     
-    let emotional_words = ["incredible", "outrageous", "disastrous", "perfect", "evil", "lying", "scam", "radical"];
+    let emotional_words = ["incredible", "outrageous", "disastrous", "perfect", "evil", "lying", "scam", "radical", "unbelievable", "insane"];
     let emotional_count = emotional_words.iter().filter(|&&w| text_lower.contains(w)).count();
     if emotional_count > 0 {
-        fact_score = fact_score.saturating_sub(2);
-        fact_reasons.push("High emotional language");
+        fact_score = fact_score.saturating_sub((emotional_count as u8 * 2).min(4));
+        fact_reasons.push("High sensationalist language");
     }
 
-    let hedging = ["maybe", "reportedly", "sources say", "supposedly", "allegedly"];
+    // 2. Absurdity / Satire Detection (Heuristic)
+    let absurd_claims = ["eating rocks", "moon is cheese", "flat earth", "lizard people", "aliens stole", "magic water"];
+    for claim in absurd_claims {
+        if text_lower.contains(claim) {
+            fact_score = fact_score.saturating_sub(6);
+            fact_reasons.push("Absurd or satirical claim detected");
+            break;
+        }
+    }
+
+    let hedging = ["maybe", "reportedly", "sources say", "supposedly", "allegedly", "some think"];
     let hedging_count = hedging.iter().filter(|&&w| text_lower.contains(w)).count();
     if hedging_count > 1 {
-        fact_score = fact_score.saturating_sub(1);
-        fact_reasons.push("Contains hedging language");
+        fact_score = fact_score.saturating_sub(2);
+        fact_reasons.push("Contains significant hedging language");
     }
 
     // 2. Bias Scoring (-10 to 10)
