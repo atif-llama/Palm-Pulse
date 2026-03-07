@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <meta charset="utf-8" />
+    <title>The Daily Clarifier</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,700;0,900;1,400&family=Source+Sans+3:wght@300;400;600&display=swap"
+        rel="stylesheet">
+    <style>
+        :root {
+            --paper: #f9f7f1;
+            --ink: #2c2c2c;
+            --accent: #8b0000;
+            --border: #dcdcdc;
+        }
+
+        body {
+            font-family: 'Source Sans 3', sans-serif;
+            background-color: var(--paper);
+            color: var(--ink);
+            margin: 0;
+            padding: 0;
+            line-height: 1.6;
+        }
+
+        .container {
+            width: 100%;
+            max-width: 1100px;
+            margin: 0 auto;
+            padding: 0 1rem;
+            box-sizing: border-box;
+        }
+
+        /* Masthead */
+        header {
+            text-align: center;
+            border-bottom: 3px double var(--ink);
+            margin-bottom: 2rem;
+            padding-top: 1rem;
+        }
+
+        h1.masthead {
+            font-family: 'Playfair Display', serif;
+            font-size: 4rem;
+            font-weight: 900;
+            margin: 0;
+            text-transform: uppercase;
+            letter-spacing: -1px;
+            line-height: 1;
+        }
+
+        .date-line {
+            display: flex;
+            justify-content: space-between;
+            border-top: 1px solid var(--ink);
+            border-bottom: 1px solid var(--ink);
+            margin: 0.5rem 0 0.5rem 0;
+            padding: 0.25rem 0;
+            font-family: 'Source Sans 3', sans-serif;
+            font-weight: 600;
+            text-transform: uppercase;
+            font-size: 0.85rem;
+        }
+
+        /* Layout */
+        .news-grid {
+            display: grid;
+            grid-template-columns: 2fr 1fr;
+            /* 2:1 ratio */
+            gap: 2rem;
+            align-items: start;
+        }
+
+        /* Typography */
+        h2 {
+            font-family: 'Playfair Display', serif;
+            font-size: 2rem;
+            margin-top: 0;
+            border-bottom: 1px solid var(--ink);
+            padding-bottom: 0.5rem;
+            margin-bottom: 1rem;
+        }
+
+        /* Components */
+        textarea {
+            width: 100%;
+            min-height: 300px;
+            padding: 1rem;
+            background-color: transparent;
+            border: 1px solid var(--ink);
+            font-family: 'Source Sans 3', sans-serif;
+            /* Typewriter feel optional: 'Courier New' */
+            font-size: 1.1rem;
+            line-height: 1.6;
+            color: var(--ink);
+            resize: vertical;
+            box-sizing: border-box;
+        }
+
+        button {
+            background-color: var(--ink);
+            color: var(--paper);
+            font-family: 'Playfair Display', serif;
+            font-weight: 700;
+            font-size: 1.25rem;
+            padding: 0.75rem 2rem;
+            border: none;
+            cursor: pointer;
+            transition: transform 0.1s;
+            width: 100%;
+            margin-top: 1rem;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        button:hover {
+            background-color: #000;
+            transform: translateY(-2px);
+        }
+
+        /* File Input */
+        .file-upload-wrapper {
+            margin-bottom: 1.5rem;
+            display: flex;
+            align-items: center;
+            gap: 1rem;
+        }
+
+        input[type="file"] {
+            display: none;
+        }
+
+        .file-upload-label {
+            display: inline-block;
+            padding: 0.6rem 1.2rem;
+            font-family: 'Source Sans 3', sans-serif;
+            font-weight: 600;
+            font-size: 0.95rem;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            color: var(--ink);
+            background-color: transparent;
+            border: 2px solid var(--ink);
+            cursor: pointer;
+            transition: all 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+            position: relative;
+        }
+
+        .file-upload-label:hover {
+            background-color: var(--ink);
+            color: var(--paper);
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(0, 0, 0, 0.1);
+        }
+
+        .file-upload-label:active {
+            transform: translateY(1px);
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
+        }
+
+        .file-status {
+            font-style: italic;
+            font-size: 0.9rem;
+            color: #666;
+        }
+
+        /* Results Section */
+        .breaking-news {
+            background-color: #fff;
+            padding: 1.5rem;
+            border: 1px solid var(--ink);
+            box-shadow: 5px 5px 0px rgba(0, 0, 0, 0.1);
+        }
+
+        .breaking-label {
+            background-color: var(--accent);
+            color: white;
+            display: inline-block;
+            padding: 0.25rem 0.75rem;
+            font-weight: 800;
+            text-transform: uppercase;
+            font-size: 0.9rem;
+            margin-bottom: 1rem;
+        }
+
+        @media (max-width: 768px) {
+            .news-grid {
+                grid-template-columns: 1fr;
+            }
+
+            h1.masthead {
+                font-size: 2.5rem;
+            }
+        }
+    </style>
+    <link data-trunk rel="copy-dir" href="public" />
+</head>
+
+<body>
+</body>
+
+</html>
