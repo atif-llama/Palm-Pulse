@@ -1,0 +1,92 @@
+<ion-header [translucent]="true">
+  <ion-toolbar>
+    <ion-title>ASL Hand Sign → Text</ion-title>
+  </ion-toolbar>
+</ion-header>
+
+<ion-content [fullscreen]="true">
+  <div class="asl-container">
+
+    <!-- Error / status banner -->
+    @if (error) {
+      <div class="banner error">{{ error }}</div>
+    }
+    @if (!error && connected) {
+      <div class="banner ok">Connected to ASL server</div>
+    }
+
+    <!-- Layout: webcam left, output right -->
+    <div class="layout">
+
+      <!-- Camera feed -->
+      <div class="camera-panel">
+        <video #video autoplay playsinline muted class="webcam"></video>
+        <canvas #canvas class="hidden"></canvas>
+
+        <!-- Live label overlay -->
+        <div class="label-overlay" [class.confirming]="pending && !cooldown" [class.locked]="cooldown">
+          <span class="big-label">{{ label || '—' }}</span>
+          <span class="conf">{{ (confidence * 100).toFixed(0) }}%</span>
+        </div>
+
+        <!-- Confirm progress bar -->
+        @if (pending && !cooldown) {
+          <div class="progress-bar">
+            <div class="progress-fill" [style.width.%]="pendingPct * 100"></div>
+            <span class="progress-label">Hold: {{ pending }}</span>
+          </div>
+        }
+      </div>
+
+      <!-- Text output panel -->
+      <div class="output-panel">
+
+        <!-- Full sentence display -->
+        <div class="sentence-box">
+          <p class="sentence-text">{{ fullText || 'Start signing…' }}</p>
+        </div>
+
+        <!-- Current word -->
+        <div class="word-row">
+          <span class="word-label">Word:</span>
+          <span class="word-value">{{ word || '…' }}</span>
+        </div>
+
+        <!-- Suggestions -->
+        @if (suggestions.length) {
+          <div class="suggestions">
+            @for (s of suggestions; track s; let i = $index) {
+              <ion-button size="small" fill="outline" color="primary" (click)="pickSuggestion(s)">
+                {{ i + 1 }}. {{ s }}
+              </ion-button>
+            }
+          </div>
+        }
+
+        <!-- Controls -->
+        <div class="controls">
+          <ion-button fill="solid" color="success" (click)="commitWord()" [disabled]="!word">
+            <ion-icon name="checkmark-outline" slot="start"></ion-icon>
+            Commit Word
+          </ion-button>
+          <ion-button fill="outline" color="medium" (click)="backspace()">
+            <ion-icon name="backspace-outline" slot="start"></ion-icon>
+            Backspace
+          </ion-button>
+          <ion-button fill="outline" color="danger" (click)="clearAll()">
+            <ion-icon name="trash-outline" slot="start"></ion-icon>
+            Clear
+          </ion-button>
+        </div>
+
+        <!-- Legend -->
+        <div class="legend">
+          <p>Hold a sign steady for ~0.5s to confirm a letter.</p>
+          <p>Swipe or use buttons to commit / backspace / clear.</p>
+        </div>
+
+      </div>
+    </div>
+
+  </div>
+</ion-content>
